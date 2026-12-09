@@ -114,7 +114,7 @@ func (u *sipUA) reply(req *sip.Request, tx sip.ServerTransaction, code int, reas
 // plano do antigo podia chegar ao PABX depois do REGISTER novo — a linha ficava
 // "Não registrado" no PABX enquanto o conector mostrava "Registrado".
 func (u *sipUA) applyLine(l Line) {
-	if !l.Enabled {
+	if !l.Enabled || l.Trunk != "" { // linha de cliente do tronco não registra
 		u.removeLine(l.ID, false)
 		return
 	}
@@ -190,6 +190,14 @@ type regStatus struct {
 }
 
 func (u *sipUA) lineStatus(l Line) (regStatus, map[string]regStatus) {
+	if l.Trunk != "" && l.Enabled { // linha de cliente mostra o registro do tronco
+		t, ok := u.s.store.get(l.Trunk)
+		if !ok || t.Trunk != "" {
+			return regStatus{State: regFailed, Error: "tronco não encontrado"}, map[string]regStatus{}
+		}
+		line, _ := u.lineStatus(t)
+		return line, map[string]regStatus{}
+	}
 	u.mu.RLock()
 	defer u.mu.RUnlock()
 	agents := map[string]regStatus{}
@@ -297,7 +305,9 @@ func (u *sipUA) routeInvite(req *sip.Request) (Line, *Agent, bool) {
 	if ok {
 		if l, found := u.s.store.get(rt.lineID); found && l.Enabled {
 			if rt.extension == "" {
-				return l, nil, true
+				// tronco: a ligação é do cliente dono do número discado
+				dest, ok := u.s.pickOnTrunk(l, ruser, tuser)
+				return dest, nil, ok
 			}
 			if a := l.agentByExtension(rt.extension); a != nil {
 				return l, a, true
@@ -308,7 +318,8 @@ func (u *sipUA) routeInvite(req *sip.Request) (Line, *Agent, bool) {
 	src := sourceIP(req.Source())
 	var bySource []Line
 	for _, l := range u.s.store.all() {
-		if !l.Enabled {
+		// linha de cliente só recebe pelo tronco dela (pickOnTrunk)
+		if !l.Enabled || l.Trunk != "" {
 			continue
 		}
 		for _, n := range []string{ruser, tuser} {
@@ -318,8 +329,9 @@ func (u *sipUA) routeInvite(req *sip.Request) (Line, *Agent, bool) {
 			if a := l.agentByExtension(n); a != nil {
 				return l, a, true
 			}
-			if n == l.User || (l.DID != "" && n == l.DID) {
-				return l, nil, true
+			if n == l.User || (l.DID != "" && sameNumber(n, l.DID)) {
+				dest, ok := u.s.pickOnTrunk(l, ruser, tuser)
+				return dest, nil, ok
 			}
 		}
 		if u.trusts(l, src) {
@@ -327,7 +339,8 @@ func (u *sipUA) routeInvite(req *sip.Request) (Line, *Agent, bool) {
 		}
 	}
 	if len(bySource) == 1 {
-		return bySource[0], nil, true
+		dest, ok := u.s.pickOnTrunk(bySource[0], ruser, tuser)
+		return dest, nil, ok
 	}
 	return Line{}, nil, false
 }
@@ -338,6 +351,7 @@ func (u *sipUA) trusts(l Line, ip string) bool {
 	if u.s.cfg.TrustAnySource {
 		return true
 	}
+	l = u.s.effective(l) // linha de cliente confia no servidor do tronco
 	if hostMatches(l.Host, ip) || hostMatches(l.Proxy, ip) {
 		return true
 	}
@@ -364,6 +378,10 @@ func (u *sipUA) handleInvite(req *sip.Request, tx sip.ServerTransaction) {
 	if !u.trusts(line, sourceIP(req.Source())) {
 		u.s.log.Warn("INVITE de origem não confiável", "line", line.ID, "source", req.Source())
 		u.reply(req, tx, 403, "Forbidden")
+		return
+	}
+	if u.s.trunkBusy(line) {
+		u.reply(req, tx, 486, "Busy Here")
 		return
 	}
 	offer, err := parseSDP(string(req.Body()))
@@ -475,6 +493,12 @@ func (u *sipUA) handleBye(req *sip.Request, tx sip.ServerTransaction) {
 
 // dial liga para `phone` pelo ramal do agente (se informado e mapeado) ou pela linha.
 func (u *sipUA) dial(line Line, agent *Agent, phone, owner string) (*Call, error) {
+	if u.s.trunkBusy(line) {
+		return nil, errTrunkBusy
+	}
+	cliente, did := line.Trunk != "", line.DID
+	line = u.s.effective(line)
+	destino := formatDial(phone, line.DialFormat) // Peer segue o número como veio
 	host, port, user, password, transport := line.Host, line.Port, line.User, line.Password, line.Transport
 	authUser := line.AuthUser
 	ext := ""
@@ -510,7 +534,7 @@ func (u *sipUA) dial(line Line, agent *Agent, phone, owner string) (*Call, error
 	c.owner = &owner
 	c.mu.Unlock()
 
-	req := sip.NewRequest(sip.INVITE, sip.Uri{Scheme: "sip", User: phone, Host: host, Port: port})
+	req := sip.NewRequest(sip.INVITE, sip.Uri{Scheme: "sip", User: destino, Host: host, Port: port})
 	applyRouting(req, line.Proxy, port, transport)
 	if destination != "" {
 		req.SetDestination(destination)
@@ -519,9 +543,15 @@ func (u *sipUA) dial(line Line, agent *Agent, phone, owner string) (*Call, error
 	if fromHost == "" {
 		fromHost = host
 	}
-	from := &sip.FromHeader{DisplayName: user, Address: sip.Uri{Scheme: "sip", User: user, Host: fromHost}, Params: sip.NewParams()}
+	fromUser := user
+	if cliente && did != "" && agent == nil {
+		// bina = número do cliente; o login do digest continua sendo o do tronco
+		fromUser = callerID(did, line.DialFormat)
+		req.AppendHeader(sip.NewHeader("P-Asserted-Identity", fmt.Sprintf("<sip:%s@%s>", fromUser, fromHost)))
+	}
+	from := &sip.FromHeader{DisplayName: fromUser, Address: sip.Uri{Scheme: "sip", User: fromUser, Host: fromHost}, Params: sip.NewParams()}
 	from.Params.Add("tag", generateID(12))
-	to := &sip.ToHeader{Address: sip.Uri{Scheme: "sip", User: phone, Host: host}}
+	to := &sip.ToHeader{Address: sip.Uri{Scheme: "sip", User: destino, Host: host}}
 	callID := sip.CallIDHeader(sipCallID)
 	contact := &sip.ContactHeader{Address: u.contactURI(contactUserFor(line.ID, ext))}
 	req.AppendHeader(from)
@@ -599,6 +629,7 @@ func (u *sipUA) transfer(c *Call, extension string) error {
 	if !ok {
 		return errors.New("linha não encontrada")
 	}
+	line = u.s.effective(line)
 	host := line.Host
 	if host == "" {
 		u.mu.RLock()

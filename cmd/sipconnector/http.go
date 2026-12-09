@@ -107,7 +107,8 @@ func (s *server) handleLineStatus(w http.ResponseWriter, r *http.Request) {
 	line, agents := s.sip.lineStatus(l)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"line": line, "agents": agents, "activeCalls": s.calls.countForLine(l.ID),
-		"sip": map[string]any{"host": s.cfg.PublicIP, "port": s.cfg.SIPAdvertisePort, "realm": digestRealm},
+		"trunkActiveCalls": s.trunkActive(trunkOf(l)),
+		"sip":              map[string]any{"host": s.cfg.PublicIP, "port": s.cfg.SIPAdvertisePort, "realm": digestRealm},
 	})
 }
 
@@ -148,7 +149,11 @@ func (s *server) handleDial(w http.ResponseWriter, r *http.Request, p principal)
 	}
 	c, err := s.sip.dial(line, line.agentByEmail(body.AgentEmail), phone, clientID(r))
 	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		code := http.StatusBadGateway
+		if errors.Is(err, errTrunkBusy) {
+			code = http.StatusTooManyRequests // o disparo do AstraChat já trata 429 como "ocupado"
+		}
+		writeJSON(w, code, map[string]string{"error": err.Error()})
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"call": map[string]string{"callId": c.ID}})

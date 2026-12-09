@@ -48,6 +48,9 @@ type fakePBX struct {
 	creds     map[string][2]string
 	nonces    *nonceStore
 	authUsers []string // logins que autenticaram com sucesso
+
+	upperDigest bool         // desafio "DIGEST ..." como o VoipSwitch da Agil
+	lastInvite  *sip.Request // último INVITE recebido (já autenticado)
 }
 
 // exigeDigest devolve true se o pedido pode seguir; senão já respondeu 401.
@@ -66,7 +69,11 @@ func (p *fakePBX) exigeDigest(req *sip.Request, tx sip.ServerTransaction, ramal 
 		return true
 	}
 	res := sip.NewResponseFromRequest(req, 401, "Unauthorized", nil)
-	res.AppendHeader(sip.NewHeader("WWW-Authenticate", p.nonces.challenge()))
+	ch := p.nonces.challenge()
+	if p.upperDigest {
+		ch = "DIGEST" + strings.TrimPrefix(ch, "Digest")
+	}
+	res.AppendHeader(sip.NewHeader("WWW-Authenticate", ch))
 	_ = tx.Respond(res)
 	return false
 }
@@ -106,7 +113,7 @@ func startFakePBX(t *testing.T, ctx context.Context) *fakePBX {
 			return
 		}
 		p.mu.Lock()
-		p.srvDialog = d
+		p.srvDialog, p.lastInvite = d, req
 		p.mu.Unlock()
 		_ = d.Respond(180, "Ringing", nil)
 		_ = d.RespondSDP([]byte(buildSDP("127.0.0.1", p.rtpPort(), ptPCMA)))

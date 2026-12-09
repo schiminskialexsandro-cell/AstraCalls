@@ -47,6 +47,12 @@ type Line struct {
 	DID       string  `json:"did"`
 	Agents    []Agent `json:"agents"`
 	UpdatedAt int64   `json:"updatedAt"`
+	// Tronco compartilhado (trunk.go): Trunk = id da linha-tronco em que esta linha
+	// de cliente anda; MaxCalls = teto de ligações simultâneas do tronco (0 = sem teto);
+	// DialFormat = e164 (padrão) ou br_nacional.
+	Trunk      string `json:"trunk,omitempty"`
+	MaxCalls   int    `json:"maxCalls,omitempty"`
+	DialFormat string `json:"dialFormat,omitempty"`
 }
 
 var lineIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
@@ -57,8 +63,12 @@ func (l *Line) normalize(prev *Line) error {
 	if !lineIDPattern.MatchString(l.ID) {
 		return errors.New("id inválido (use letras, números, _ ou -)")
 	}
-	if l.AccountID <= 0 {
+	// sem conta só a linha-tronco da plataforma (sem caixa): ela atende várias contas
+	if l.AccountID <= 0 && (l.InboxID != 0 || strings.TrimSpace(l.Trunk) != "") {
 		return errors.New("accountId é obrigatório")
+	}
+	if l.AccountID < 0 {
+		l.AccountID = 0
 	}
 	l.Mode = strings.TrimSpace(l.Mode)
 	if l.Mode == "" {
@@ -81,6 +91,27 @@ func (l *Line) normalize(prev *Line) error {
 	}
 	if prev != nil && l.Password == "" {
 		l.Password = prev.Password
+	}
+	l.Trunk = strings.TrimSpace(l.Trunk)
+	l.DialFormat = strings.TrimSpace(l.DialFormat)
+	if l.DialFormat != "" && l.DialFormat != dialE164 && l.DialFormat != dialBrNacional {
+		return errors.New("dialFormat deve ser e164 ou br_nacional")
+	}
+	if l.MaxCalls < 0 {
+		l.MaxCalls = 0
+	}
+	if l.Trunk != "" {
+		// linha de cliente: conexão vem do tronco; não registra nem tem ramais
+		if l.Trunk == l.ID {
+			return errors.New("a linha não pode ser tronco dela mesma")
+		}
+		if len(l.Agents) > 0 {
+			return errors.New("linha de cliente do tronco não aceita ramais de atendente")
+		}
+		l.Mode = modeRegisterOut
+		l.Agents = []Agent{}
+		l.UpdatedAt = time.Now().Unix()
+		return nil
 	}
 	if l.User == "" {
 		return errors.New("usuário SIP da linha é obrigatório")
@@ -165,6 +196,7 @@ func (l Line) public() map[string]any {
 		"enabled": l.Enabled, "mode": l.Mode, "host": l.Host, "port": l.Port,
 		"transport": l.Transport, "proxy": l.Proxy, "user": l.User, "authUser": l.AuthUser,
 		"hasPassword": l.Password != "", "did": l.DID, "agents": agentes,
+		"trunk": l.Trunk, "maxCalls": l.MaxCalls, "dialFormat": l.DialFormat,
 	}
 }
 
