@@ -168,12 +168,44 @@ func (r *uacRegistrar) register(ctx context.Context, expires int) (int, int, err
 		return 0, 0, err
 	}
 	if res.StatusCode == 401 || res.StatusCode == 407 {
+		normalizeDigestChallenge(res)
 		res, err = r.ua.client.DoDigestAuth(ctx, req, res, sipgo.DigestAuth{Username: authOr(t.authUser, t.user), Password: t.password})
 		if err != nil {
 			return 0, 0, err
 		}
 	}
 	return res.StatusCode, grantedExpires(res, expires), nil
+}
+
+// normalizeDigestChallenge reescreve "DIGEST ..." / "digest ..." como "Digest ...".
+// O esquema não diferencia maiúsculas (RFC 7235 §2.1), mas a lib de digest do sipgo
+// só aceita "Digest " e falhava com "digest: invalid challenge prefix". Visto na
+// Agil Telecom (VoipSwitch), que manda `DIGEST realm="VoipSwitch"`.
+func normalizeDigestChallenge(res *sip.Response) {
+	if res == nil {
+		return
+	}
+	for _, name := range []string{"WWW-Authenticate", "Proxy-Authenticate"} {
+		hs := res.GetHeaders(name)
+		vals := make([]string, 0, len(hs))
+		mudou := false
+		for _, h := range hs {
+			v := strings.TrimSpace(h.Value())
+			if len(v) > 7 && strings.EqualFold(v[:7], "digest ") && v[:7] != "Digest " {
+				v = "Digest " + v[7:]
+				mudou = true
+			}
+			vals = append(vals, v)
+		}
+		if !mudou {
+			continue
+		}
+		for res.RemoveHeader(name) {
+		}
+		for _, v := range vals {
+			res.AppendHeader(sip.NewHeader(name, v))
+		}
+	}
 }
 
 // grantedExpires é o prazo que o PABX concedeu ao registro. O 3CX manda no

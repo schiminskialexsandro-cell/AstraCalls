@@ -545,7 +545,11 @@ func (u *sipUA) dial(line Line, agent *Agent, phone, owner string) (*Call, error
 
 	go func() {
 		defer cancel()
-		err := d.WaitAnswer(ctx, sipgo.AnswerOptions{Username: authOr(authUser, user), Password: password})
+		err := d.WaitAnswer(ctx, sipgo.AnswerOptions{
+			Username: authOr(authUser, user), Password: password,
+			// roda antes do sipgo tratar o 401/407 (mesmo caso do REGISTER)
+			OnResponse: func(res *sip.Response) error { normalizeDigestChallenge(res); return nil },
+		})
 		if err != nil {
 			c.end(dialFailureReason(err))
 			return
