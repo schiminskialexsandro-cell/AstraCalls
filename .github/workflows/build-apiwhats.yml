@@ -1,0 +1,51 @@
+name: build-apiwhats
+
+# Imagem da Gaussgate (fork): gaussgate/apiwhats:<tag>, só amd64 (a VPS é x86).
+# Disparo manual. A tag é imutável: se já existir no Docker Hub, o build para.
+# Segredos do repositório: DOCKERHUB_USERNAME e DOCKERHUB_TOKEN.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag da imagem (ex.: 1.1.8-gg.1)"
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: gaussgate/apiwhats
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Tag já existe?
+        run: |
+          if docker manifest inspect "$IMAGE:${{ inputs.tag }}" >/dev/null 2>&1; then
+            echo "::error::$IMAGE:${{ inputs.tag }} já existe; use outra tag"; exit 1
+          fi
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          tags: ${{ env.IMAGE }}:${{ inputs.tag }}
+          build-args: |
+            BUILD_REV=${{ github.sha }}
+            BUILD_VERSION=${{ inputs.tag }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
