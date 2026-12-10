@@ -154,7 +154,7 @@ func (s *server) handleDial(w http.ResponseWriter, r *http.Request, p principal)
 	c, err := s.sip.dial(line, line.agentByEmail(body.AgentEmail), phone, clientID(r))
 	if err != nil {
 		code := http.StatusBadGateway
-		if errors.Is(err, errTrunkBusy) {
+		if errors.Is(err, errTrunkBusy) || errors.Is(err, errLineBusy) {
 			code = http.StatusTooManyRequests // o disparo do AstraChat já trata 429 como "ocupado"
 		}
 		writeJSON(w, code, map[string]string{"error": err.Error()})

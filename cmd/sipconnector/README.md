@@ -43,6 +43,8 @@ cliente (`trunk` = id do tronco) andam nela sem registrar, até `maxCalls` liga�
   hora (empate, sorteio). Número com 5 recusas seguidas da operadora (403, 404, 5xx, 6xx, menos
   600) fica 30 minutos fora; com todos fora, usa todos. Contagens em memória (restart zera).
   Esses números não recebem ligações (404).
+- `maxCalls` numa linha de cliente é o teto da empresa: a ligação de saída a mais recebe 429
+  (`line_busy`), inclusive a discada pelo navegador.
 
 **Roteamento de uma ligação recebida**, nesta ordem:
 1. pelo usuário do `Contact` que registramos (cada linha/ramal tem o seu);

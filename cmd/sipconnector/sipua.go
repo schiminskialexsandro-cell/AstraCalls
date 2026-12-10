@@ -496,6 +496,9 @@ func (u *sipUA) dial(line Line, agent *Agent, phone, owner string) (*Call, error
 	if u.s.trunkBusy(line) {
 		return nil, errTrunkBusy
 	}
+	if u.s.lineBusy(line) {
+		return nil, errLineBusy
+	}
 	cliente, did, trunkID := line.Trunk != "", line.DID, line.Trunk
 	line = u.s.effective(line)
 	rodizio := cliente && did == "" && agent == nil && len(line.DIDs) > 0

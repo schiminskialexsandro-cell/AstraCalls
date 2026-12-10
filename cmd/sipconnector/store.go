@@ -48,7 +48,8 @@ type Line struct {
 	Agents    []Agent `json:"agents"`
 	UpdatedAt int64   `json:"updatedAt"`
 	// Tronco compartilhado (trunk.go): Trunk = id da linha-tronco em que esta linha
-	// de cliente anda; MaxCalls = teto de ligações simultâneas do tronco (0 = sem teto);
+	// de cliente anda; MaxCalls = teto de ligações simultâneas do tronco, ou da empresa
+	// numa linha de cliente (0 = sem teto);
 	// DialFormat = e164 (padrão) ou br_nacional.
 	Trunk      string `json:"trunk,omitempty"`
 	MaxCalls   int    `json:"maxCalls,omitempty"`

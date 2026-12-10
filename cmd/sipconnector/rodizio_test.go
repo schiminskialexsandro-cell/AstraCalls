@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -288,4 +289,39 @@ func TestRodizioEndToEnd(t *testing.T) {
 			}
 		}
 	})
+}
+
+// O maxCalls da linha de cliente é o teto da empresa: a ligação a mais é recusada
+// antes de sair, e uma empresa no teto não trava a outra.
+func TestLinhaClienteNoTeto(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s := startConnector(t, ctx)
+	tronco := Line{ID: "plataforma", Enabled: true, Host: "127.0.0.1", Port: 5060, User: "1030000020_EXEMPLO",
+		DIDs: didsTeste[:2], MaxCalls: 30}
+	cheia := Line{ID: "inbox9", AccountID: 9, InboxID: 9, Enabled: true, Trunk: "plataforma", MaxCalls: 1}
+	livre := Line{ID: "inbox10", AccountID: 10, InboxID: 10, Enabled: true, Trunk: "plataforma", MaxCalls: 1}
+	for _, l := range []*Line{&tronco, &cheia, &livre} {
+		if err := l.normalize(nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.store.put(*l); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.calls.mu.Lock()
+	s.calls.byID["em-curso"] = &Call{ID: "em-curso", LineID: "inbox9"}
+	s.calls.mu.Unlock()
+	defer func() {
+		s.calls.mu.Lock()
+		delete(s.calls.byID, "em-curso")
+		s.calls.mu.Unlock()
+	}()
+
+	if _, err := s.sip.dial(cheia, nil, "5510988887777", "tester"); !errors.Is(err, errLineBusy) {
+		t.Fatalf("esperava line_busy, veio %v", err)
+	}
+	if !s.lineBusy(cheia) || s.lineBusy(livre) || s.lineBusy(tronco) {
+		t.Fatal("teto aplicado na linha errada")
+	}
 }
