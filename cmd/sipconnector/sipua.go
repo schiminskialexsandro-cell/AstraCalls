@@ -521,7 +521,7 @@ func (u *sipUA) dial(line Line, agent *Agent, phone, owner string) (*Call, error
 	}
 	cliente, did := line.Trunk != "", line.DID
 	line = u.s.effective(line)
-	destino := formatDial(phone, line.DialFormat) // Peer segue o número como veio
+	destino := formatDial(phone, line.DialFormat, did) // Peer segue o número como veio
 	host, port, user, password, transport := line.Host, line.Port, line.User, line.Password, line.Transport
 	authUser := line.AuthUser
 	ext := ""
@@ -601,9 +601,19 @@ func (u *sipUA) dial(line Line, agent *Agent, phone, owner string) (*Call, error
 		err := d.WaitAnswer(ctx, sipgo.AnswerOptions{
 			Username: authOr(authUser, user), Password: password,
 			// roda antes do sipgo tratar o 401/407 (mesmo caso do REGISTER)
-			OnResponse: func(res *sip.Response) error { normalizeDigestChallenge(res); return nil },
+			OnResponse: func(res *sip.Response) error {
+				normalizeDigestChallenge(res)
+				// cada resposta da operadora (100/180/183/4xx): sem isso "não tocou" e
+				// "tocou e ninguém atendeu" viravam o mesmo no_answer no log
+				if res.StatusCode != 401 && res.StatusCode != 407 {
+					u.s.log.Info("saída: resposta da operadora", "call", c.ID, "line", line.ID,
+						"sip", res.StatusCode, "motivo", res.Reason, "reason", headerValue(res, "Reason"))
+				}
+				return nil
+			},
 		})
 		if err != nil {
+			u.s.log.Warn("saída não completou", "call", c.ID, "line", line.ID, "err", err)
 			c.end(dialFailureReason(err))
 			return
 		}
@@ -621,6 +631,14 @@ func (u *sipUA) dial(line Line, agent *Agent, phone, owner string) (*Call, error
 		c.end("remote_hangup")
 	}()
 	return c, nil
+}
+
+// headerValue: valor de um cabeçalho da resposta, ou "" se não veio.
+func headerValue(res *sip.Response, nome string) string {
+	if h := res.GetHeader(nome); h != nil {
+		return h.Value()
+	}
+	return ""
 }
 
 func dialFailureReason(err error) string {
