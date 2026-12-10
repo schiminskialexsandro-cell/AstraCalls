@@ -7,7 +7,8 @@ import (
 
 // Tronco compartilhado: uma linha-tronco registra na operadora (uma conta só) e as
 // linhas de cliente (`trunk` = id do tronco) andam nela sem registrar. Cada cliente
-// sai com o próprio número (`did`) como bina e recebe as ligações discadas para ele.
+// sai com o próprio número (`did`) como bina e recebe as ligações discadas para ele;
+// sem `did`, sai por um número do conjunto do tronco (`dids`, rodizio.go) e não recebe.
 // Caso de uso: Agil Telecom, uma conta SIP da Gaussgate com um pool de números.
 
 const (
@@ -82,6 +83,9 @@ func (s *server) effective(l Line) Line {
 	l.User, l.AuthUser, l.Password = t.User, t.AuthUser, t.Password
 	if l.DialFormat == "" {
 		l.DialFormat = t.DialFormat
+	}
+	if l.DID == "" {
+		l.DIDs = t.DIDs // sem número fixo: rodízio entre os números do tronco
 	}
 	return l
 }

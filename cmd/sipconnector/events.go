@@ -23,6 +23,7 @@ type CallRecord struct {
 	Held       bool    `json:"held"`
 	Extension  string  `json:"extension,omitempty"`
 	AgentEmail string  `json:"agentEmail,omitempty"`
+	CallerID   string  `json:"callerId,omitempty"` // número que saiu como bina (tronco)
 }
 
 type subscriber struct {

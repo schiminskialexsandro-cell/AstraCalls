@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -27,6 +28,9 @@ type server struct {
 	calls  *callManager
 	ports  *portAllocator
 	sip    *sipUA
+
+	rotOnce sync.Once
+	rot     *rotation // rodízio de bina do tronco (rodizio.go)
 }
 
 func main() {

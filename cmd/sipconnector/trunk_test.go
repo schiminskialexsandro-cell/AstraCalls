@@ -15,7 +15,7 @@ import (
 func TestTrunkFormats(t *testing.T) {
 	casos := []struct{ in, fmt, want string }{
 		{"5541999998888", dialBrNacional, "041999998888"},
-		{"554120630013", dialBrNacional, "04120630013"},
+		{"551030000013", dialBrNacional, "01030000013"},
 		{"041999998888", dialBrNacional, "041999998888"},
 		{"99998888", dialBrNacional, "99998888"},
 		{"*100", dialBrNacional, "*100"},
@@ -27,13 +27,13 @@ func TestTrunkFormats(t *testing.T) {
 			t.Errorf("formatDial(%q,%q) = %q, quer %q", c.in, c.fmt, got, c.want)
 		}
 	}
-	if got := callerID("554120630013", dialBrNacional); got != "4120630013" {
+	if got := callerID("551030000013", dialBrNacional); got != "1030000013" {
 		t.Errorf("callerID br = %q", got)
 	}
-	if got := callerID("+55 41 2063-0013", dialE164); got != "554120630013" {
+	if got := callerID("+55 10 3000-0013", dialE164); got != "551030000013" {
 		t.Errorf("callerID e164 = %q", got)
 	}
-	if !sameNumber("4120630013", "554120630013") || sameNumber("4120630013", "4120630014") || sameNumber("", "") {
+	if !sameNumber("1030000013", "551030000013") || sameNumber("1030000013", "1030000014") || sameNumber("", "") {
 		t.Error("sameNumber")
 	}
 }
@@ -47,7 +47,7 @@ func TestTrunkNormalize(t *testing.T) {
 	if filho.normalize(nil) == nil {
 		t.Error("cliente com ramal deveria falhar")
 	}
-	filho = Line{ID: "inbox7", AccountID: 7, Trunk: "plataforma", DID: "554120630013"}
+	filho = Line{ID: "inbox7", AccountID: 7, Trunk: "plataforma", DID: "551030000013"}
 	if err := filho.normalize(nil); err != nil || filho.Mode != modeRegisterOut {
 		t.Errorf("cliente sem usuário/host deveria valer: %v", err)
 	}
@@ -63,18 +63,18 @@ func TestTrunkEndToEnd(t *testing.T) {
 	defer cancel()
 	pbx := startFakePBX(t, ctx)
 	pbx.upperDigest = true
-	login := "4120630012_GAUSSGATE"
-	pbx.creds = map[string][2]string{login: {login, "s"}, "4120630013": {login, "s"}}
+	login := "1030000012_EXEMPLO"
+	pbx.creds = map[string][2]string{login: {login, "s"}, "1030000013": {login, "s"}}
 	s := startConnector(t, ctx)
 
 	// como o AstraChat manda: tronco sem conta nem caixa, com o número compartilhado
 	tronco := Line{ID: "plataforma", Enabled: true, Host: "127.0.0.1", Port: pbx.port,
-		User: login, Password: "s", DID: "554120630012", MaxCalls: 1, DialFormat: dialBrNacional}
-	cliente := Line{ID: "inbox7", AccountID: 7, InboxID: 7, Enabled: true, Trunk: "plataforma", DID: "554120630013"}
-	outro := Line{ID: "inbox8", AccountID: 8, InboxID: 8, Enabled: true, Trunk: "plataforma", DID: "554120630014"}
+		User: login, Password: "s", DID: "551030000012", MaxCalls: 1, DialFormat: dialBrNacional}
+	cliente := Line{ID: "inbox7", AccountID: 7, InboxID: 7, Enabled: true, Trunk: "plataforma", DID: "551030000013"}
+	outro := Line{ID: "inbox8", AccountID: 8, InboxID: 8, Enabled: true, Trunk: "plataforma", DID: "551030000014"}
 	// conjunto esgotado: duas empresas no número compartilhado (só fazem ligações)
-	semNumero1 := Line{ID: "inbox9", AccountID: 9, InboxID: 9, Enabled: true, Trunk: "plataforma", DID: "554120630012"}
-	semNumero2 := Line{ID: "inbox10", AccountID: 10, InboxID: 10, Enabled: true, Trunk: "plataforma", DID: "554120630012"}
+	semNumero1 := Line{ID: "inbox9", AccountID: 9, InboxID: 9, Enabled: true, Trunk: "plataforma", DID: "551030000012"}
+	semNumero2 := Line{ID: "inbox10", AccountID: 10, InboxID: 10, Enabled: true, Trunk: "plataforma", DID: "551030000012"}
 	for _, l := range []*Line{&tronco, &cliente, &outro, &semNumero1, &semNumero2} {
 		if err := l.normalize(nil); err != nil {
 			t.Fatal(err)
@@ -120,10 +120,10 @@ func TestTrunkEndToEnd(t *testing.T) {
 		if inv.Recipient.User != "041999998888" {
 			t.Errorf("destino = %q", inv.Recipient.User)
 		}
-		if inv.From().Address.User != "4120630013" {
+		if inv.From().Address.User != "1030000013" {
 			t.Errorf("bina = %q", inv.From().Address.User)
 		}
-		if h := inv.GetHeader("P-Asserted-Identity"); h == nil || h.Value() != "<sip:4120630013@127.0.0.1>" {
+		if h := inv.GetHeader("P-Asserted-Identity"); h == nil || h.Value() != "<sip:1030000013@127.0.0.1>" {
 			t.Errorf("PAI = %v", h)
 		}
 		if !slices.Contains(users, login) {
@@ -151,7 +151,7 @@ func TestTrunkEndToEnd(t *testing.T) {
 	}
 
 	t.Run("entrada no tronco vai para o cliente do número discado", func(t *testing.T) {
-		if _, err := invite("4120630014"); err != nil {
+		if _, err := invite("1030000014"); err != nil {
 			t.Fatal(err)
 		}
 		ev := awaitEvent(t, sub8, "incoming")
@@ -169,7 +169,7 @@ func TestTrunkEndToEnd(t *testing.T) {
 		}
 	})
 
-	for _, numero := range []string{"4120639999", "4120630012"} { // desconhecido e compartilhado
+	for _, numero := range []string{"1030009999", "1030000012"} { // desconhecido e compartilhado
 		t.Run("número sem dono único é recusado "+numero, func(t *testing.T) {
 			d, err := invite(numero)
 			if err != nil {
