@@ -13,17 +13,22 @@ import (
 )
 
 func TestTrunkFormats(t *testing.T) {
-	casos := []struct{ in, fmt, want string }{
-		{"5541999998888", dialBrNacional, "041999998888"},
-		{"551030000013", dialBrNacional, "01030000013"},
-		{"041999998888", dialBrNacional, "041999998888"},
-		{"99998888", dialBrNacional, "99998888"},
-		{"*100", dialBrNacional, "*100"},
-		{"5541999998888", dialE164, "5541999998888"},
-		{"5541999998888", "", "5541999998888"},
+	casos := []struct{ in, fmt, did, want string }{
+		{"5541999998888", dialBrNacional, "", "041999998888"},
+		{"551030000013", dialBrNacional, "", "01030000013"},
+		{"041999998888", dialBrNacional, "", "041999998888"},
+		{"41999998888", dialBrNacional, "", "041999998888"},           // celular sem 55
+		{"1030000013", dialBrNacional, "", "01030000013"},             // fixo sem 55
+		{"08001234567", dialBrNacional, "", "08001234567"},            // 0800 fica
+		{"999998888", dialBrNacional, "551030000012", "010999998888"}, // local: DDD do DID
+		{"99998888", dialBrNacional, "552030000012", "02099998888"},   // fixo local: DDD do DID
+		{"99998888", dialBrNacional, "", "99998888"},
+		{"*100", dialBrNacional, "", "*100"},
+		{"5541999998888", dialE164, "", "5541999998888"},
+		{"5541999998888", "", "", "5541999998888"},
 	}
 	for _, c := range casos {
-		if got := formatDial(c.in, c.fmt); got != c.want {
+		if got := formatDial(c.in, c.fmt, c.did); got != c.want {
 			t.Errorf("formatDial(%q,%q) = %q, quer %q", c.in, c.fmt, got, c.want)
 		}
 	}

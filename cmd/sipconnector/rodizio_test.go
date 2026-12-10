@@ -289,6 +289,21 @@ func TestRodizioEndToEnd(t *testing.T) {
 			}
 		}
 	})
+
+	// br_nacional: destino local (8/9 dígitos) ganha 0 + DDD do número que o rodízio
+	// escolheu, então a escolha precisa vir antes de formatar o destino.
+	t.Run("destino local sai com 0 + DDD do número escolhido", func(t *testing.T) {
+		recusar(503)
+		for _, local := range []string{"988881111", "38882222"} {
+			_, c := ligar(rodizio, local, sub7)
+			pbx.mu.Lock()
+			destino := pbx.lastInvite.Recipient.User
+			pbx.mu.Unlock()
+			if want := "0" + callerID(c.CallerID, dialBrNacional)[:2] + local; destino != want {
+				t.Errorf("destino %q pela bina %s, quer %q", destino, c.CallerID, want)
+			}
+		}
+	})
 }
 
 // O maxCalls da linha de cliente é o teto da empresa: a ligação a mais é recusada

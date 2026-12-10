@@ -46,16 +46,24 @@ func sameNumber(a, b string) bool {
 }
 
 // formatDial aplica o formato de discagem da operadora ao número de destino.
-func formatDial(phone, format string) string {
+// br_nacional: sempre 0 + DDD + número (exigência da Agil). Número local (8/9
+// dígitos) ganha o DDD do próprio DID da linha; sem DID, passa como está.
+func formatDial(phone, format, did string) string {
 	if format != dialBrNacional {
 		return phone
 	}
 	d := digitsOnly(phone)
-	if d != phone { // tem * ou #: é código de serviço, passa como está
+	if d != phone || strings.HasPrefix(d, "0") { // * ou # (serviço) ou já tem o 0
 		return phone
 	}
-	if n := semPais(d); n != d {
+	n := semPais(d)
+	switch len(n) {
+	case 10, 11:
 		return "0" + n
+	case 8, 9:
+		if ddd := semPais(digitsOnly(did)); len(ddd) >= 10 {
+			return "0" + ddd[:2] + n
+		}
 	}
 	return phone
 }
