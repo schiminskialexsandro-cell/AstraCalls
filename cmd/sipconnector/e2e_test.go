@@ -496,6 +496,51 @@ func TestEndToEndWithFakePBX(t *testing.T) {
 		awaitEvent(t, sub, "call-ended")
 	})
 
+	// A operadora (Agil/VoipSwitch) manda UPDATE com a chamada em curso, até tocando. Sem
+	// resposta ela derrubava a ligação antes de o celular tocar (IVS, 10/12/2026).
+	t.Run("UPDATE da operadora no meio da chamada recebe 200", func(t *testing.T) {
+		c, err := s.sip.dial(line, nil, "5541999990000", "tester")
+		if err != nil {
+			t.Fatal(err)
+		}
+		deadline := time.Now().Add(5 * time.Second)
+		for c.currentStatus() != statusConnected && time.Now().Before(deadline) {
+			time.Sleep(50 * time.Millisecond)
+		}
+		update := func(callID string, sdp []byte) *sip.Response {
+			req := sip.NewRequest(sip.UPDATE, sip.Uri{Scheme: "sip", Host: "127.0.0.1", Port: s.cfg.SIPAdvertisePort})
+			fh := &sip.FromHeader{Address: sip.Uri{Scheme: "sip", User: "agil", Host: "127.0.0.1"}, Params: sip.NewParams()}
+			fh.Params.Add("tag", generateID(8))
+			req.AppendHeader(fh)
+			req.AppendHeader(&sip.ToHeader{Address: sip.Uri{Scheme: "sip", User: "sipconnector", Host: "127.0.0.1"}})
+			cid := sip.CallIDHeader(callID)
+			req.AppendHeader(&cid)
+			if sdp != nil {
+				req.AppendHeader(sip.NewHeader("Content-Type", "application/sdp"))
+				req.SetBody(sdp)
+			}
+			rctx, done := context.WithTimeout(ctx, 5*time.Second)
+			defer done()
+			res, err := pbx.dialog.Client.Do(rctx, req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return res
+		}
+		if res := update(c.sipCallID, nil); res.StatusCode != 200 {
+			t.Fatalf("UPDATE sem SDP: %d %s", res.StatusCode, res.Reason)
+		}
+		res := update(c.sipCallID, []byte(buildSDP("127.0.0.1", pbx.rtpPort(), ptPCMA)))
+		if res.StatusCode != 200 || !strings.Contains(string(res.Body()), "m=audio") {
+			t.Fatalf("UPDATE com SDP: %d, corpo %q", res.StatusCode, res.Body())
+		}
+		if res := update("nao-existe", nil); res.StatusCode != 481 {
+			t.Fatalf("UPDATE de chamada desconhecida: %d", res.StatusCode)
+		}
+		c.hangup("user_ended")
+		awaitEvent(t, sub, "call-ended")
+	})
+
 	t.Run("INVITE de origem desconhecida é recusado", func(t *testing.T) {
 		if s.sip.trusts(line, "203.0.113.9") {
 			t.Fatal("IP estranho aceito")

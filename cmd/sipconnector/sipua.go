@@ -65,6 +65,7 @@ func newSipUA(s *server) (*sipUA, error) {
 	srv.OnNotify(u.handleNotify)
 	srv.OnOptions(u.replyOK)
 	srv.OnInfo(u.replyOK)
+	srv.OnUpdate(u.handleUpdate)
 	return u, nil
 }
 
@@ -452,6 +453,28 @@ func (u *sipUA) handleReInvite(req *sip.Request, tx sip.ServerTransaction) {
 		c.leg.setRemote(offer.addr())
 	}
 	res := sip.NewSDPResponseFromRequest(req, []byte(buildSDP(u.s.cfg.PublicIP, c.leg.localPort(), c.leg.codec())))
+	res.AppendHeader(&u.dialogUA.ContactHDR)
+	_ = tx.Respond(res)
+}
+
+// UPDATE (RFC 3311): a operadora manda durante a chamada, inclusive ainda TOCANDO,
+// para refrescar a sessão ou trocar a mídia (VoipSwitch da Agil, rede móvel). Sem
+// handler a pilha respondia que o método não existe e a operadora derrubava a chamada
+// antes de tocar no celular (IVS, 10/12/2026: dezenas de UPDATE sem resposta no dia e
+// as ligações encerradas como no_answer). Com SDP, responde como o re-INVITE; sem, 200.
+func (u *sipUA) handleUpdate(req *sip.Request, tx sip.ServerTransaction) {
+	c := u.s.calls.bySIP(req.CallID().Value())
+	if c == nil {
+		u.reply(req, tx, 481, "Call/Transaction Does Not Exist")
+		return
+	}
+	var res *sip.Response
+	if offer, err := parseSDP(string(req.Body())); len(req.Body()) > 0 && err == nil {
+		c.leg.setRemote(offer.addr())
+		res = sip.NewSDPResponseFromRequest(req, []byte(buildSDP(u.s.cfg.PublicIP, c.leg.localPort(), c.leg.codec())))
+	} else {
+		res = sip.NewResponseFromRequest(req, 200, "OK", nil)
+	}
 	res.AppendHeader(&u.dialogUA.ContactHDR)
 	_ = tx.Respond(res)
 }
