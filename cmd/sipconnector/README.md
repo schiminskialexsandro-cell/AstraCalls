@@ -35,6 +35,17 @@ O ramal continua sendo a identidade SIP (From/To/Contact). Vazio = autentica com
 - Quando o atendente disca pelo ticket (`agentEmail` no `POST .../calls`), a ligação sai
   **pelo ramal dele**.
 
+**Tronco compartilhado** (`trunk.go`): a linha-tronco registra na operadora, e as linhas de
+cliente (`trunk` = id do tronco) andam nela sem registrar, até `maxCalls` ligações ao mesmo tempo.
+- Cliente **com `did`**: sai com esse número como bina e recebe as ligações discadas para ele.
+- Cliente **sem `did`**: rodízio (`rodizio.go`). Cada ligação sai por um número de `dids` do
+  tronco: o mesmo dos últimos 7 dias com aquele contato; senão, o com menos ligações na última
+  hora (empate, sorteio). Número com 5 recusas seguidas da operadora (403, 404, 5xx, 6xx, menos
+  600) fica 30 minutos fora; com todos fora, usa todos. Contagens em memória (restart zera).
+  Esses números não recebem ligações (404).
+- `maxCalls` numa linha de cliente é o teto da empresa: a ligação de saída a mais recebe 429
+  (`line_busy`), inclusive a discada pelo navegador.
+
 **Roteamento de uma ligação recebida**, nesta ordem:
 1. pelo usuário do `Contact` que registramos (cada linha/ramal tem o seu);
 2. pelo número discado (ramal do agente, usuário da linha ou `did`);
@@ -53,10 +64,10 @@ Use `X-API-Key: <SIPC_API_KEY>` (chave-mestra) ou, no navegador, o token de widg
 | GET | `/api/me` | mestra | valida a chave (o AstraChat chama ao salvar) |
 | POST | `/api/widget-tokens` | mestra | `{accountId, ttlSeconds?}` → token efêmero **preso à conta** |
 | GET/PUT/DELETE | `/api/lines/{id}` | mestra | config da linha (senhas nunca voltam; vazio no PUT mantém) |
-| GET | `/api/lines/{id}/status` | mestra | estado do registro da linha e de cada ramal |
+| GET | `/api/lines/{id}/status` | mestra | estado do registro da linha e de cada ramal; no tronco com `dids`, `numbers` = `[{did, callsLastHour, paused, failures}]` |
 | GET | `/api/sessions` | mestra | `[{id, name, state}]` no formato do wacalls |
 | GET | `/api/events` | mestra/token | SSE: `incoming`, `call-status`, `call-list`, `incoming-claimed`, `call-ended`, `call-transfer-offer` — **sempre escopado pela conta** |
-| POST | `/api/sessions/{sid}/calls` | mestra/token | `{phone, agentEmail?}` → `{call:{callId}}` |
+| POST | `/api/sessions/{sid}/calls` | mestra/token | `{phone, agentEmail?}` → `{call:{callId, callerId?}}` (`callerId` = bina usada no tronco; também vai em `call-status` e `call-ended`) |
 | POST | `/api/sessions/{sid}/calls/{id}/accept` \| `reject` \| `pickup` | mestra/token | atender / recusar / assumir |
 | DELETE | `/api/sessions/{sid}/calls/{id}` | mestra/token | desligar (CANCEL, recusa ou BYE, conforme o estado) |
 | POST | `/api/sessions/{sid}/calls/{id}/webrtc` | mestra/token | `{sdp_offer}` → `{sdp_answer}` (navegador, só PCMU) |

@@ -48,11 +48,15 @@ type Line struct {
 	Agents    []Agent `json:"agents"`
 	UpdatedAt int64   `json:"updatedAt"`
 	// Tronco compartilhado (trunk.go): Trunk = id da linha-tronco em que esta linha
-	// de cliente anda; MaxCalls = teto de ligações simultâneas do tronco (0 = sem teto);
+	// de cliente anda; MaxCalls = teto de ligações simultâneas do tronco, ou da empresa
+	// numa linha de cliente (0 = sem teto);
 	// DialFormat = e164 (padrão) ou br_nacional.
 	Trunk      string `json:"trunk,omitempty"`
 	MaxCalls   int    `json:"maxCalls,omitempty"`
 	DialFormat string `json:"dialFormat,omitempty"`
+	// DIDs: conjunto de números do tronco para o rodízio de bina (rodizio.go). A linha
+	// de cliente sem `did` sai por um deles, escolhido a cada ligação.
+	DIDs []string `json:"dids,omitempty"`
 }
 
 var lineIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
@@ -99,6 +103,9 @@ func (l *Line) normalize(prev *Line) error {
 	}
 	if l.MaxCalls < 0 {
 		l.MaxCalls = 0
+	}
+	if err := l.normalizeDIDs(); err != nil {
+		return err
 	}
 	if l.Trunk != "" {
 		// linha de cliente: conexão vem do tronco; não registra nem tem ramais
@@ -156,6 +163,33 @@ func (l *Line) normalize(prev *Line) error {
 	return nil
 }
 
+// normalizeDIDs deixa só os dígitos de cada número do conjunto e recusa número
+// inválido, repetido (com ou sem o 55) ou conjunto em linha de cliente.
+func (l *Line) normalizeDIDs() error {
+	if len(l.DIDs) == 0 {
+		l.DIDs = nil
+		return nil
+	}
+	if l.Trunk != "" {
+		return errors.New("dids só vale na linha-tronco")
+	}
+	vistos := map[string]bool{}
+	out := make([]string, 0, len(l.DIDs))
+	for _, d := range l.DIDs {
+		n := digitsOnly(d)
+		if len(n) < 8 || len(n) > 15 {
+			return errors.New("número inválido em dids (use de 8 a 15 dígitos)")
+		}
+		if vistos[semPais(n)] {
+			return fmt.Errorf("número %s repetido em dids", n)
+		}
+		vistos[semPais(n)] = true
+		out = append(out, n)
+	}
+	l.DIDs = out
+	return nil
+}
+
 // authOr: usuário do digest — o ID de autenticação quando há, senão o próprio usuário.
 func authOr(authUser, user string) string {
 	if authUser != "" {
@@ -197,6 +231,7 @@ func (l Line) public() map[string]any {
 		"transport": l.Transport, "proxy": l.Proxy, "user": l.User, "authUser": l.AuthUser,
 		"hasPassword": l.Password != "", "did": l.DID, "agents": agentes,
 		"trunk": l.Trunk, "maxCalls": l.MaxCalls, "dialFormat": l.DialFormat,
+		"dids": l.DIDs,
 	}
 }
 

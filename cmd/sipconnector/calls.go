@@ -39,6 +39,7 @@ type Call struct {
 	Name       string
 	Extension  string // ramal do agente quando a chamada é dele
 	AgentEmail string
+	CallerID   string // bina usada na saída pelo tronco (did fixo ou do rodízio)
 	StartedAt  time.Time
 	sipCallID  string
 
@@ -156,6 +157,7 @@ func (c *Call) record() CallRecord {
 	return CallRecord{
 		SessionID: c.LineID, CallID: c.ID, Owner: c.owner, Direction: c.Direction, Peer: c.Peer,
 		StartedAt: c.StartedAt.UnixMilli(), Status: c.status, Extension: c.Extension, AgentEmail: c.AgentEmail,
+		CallerID: c.CallerID,
 	}
 }
 
@@ -172,7 +174,7 @@ func (c *Call) publish() {
 	c.s.broker.emit(c.AccountID, map[string]any{
 		"type": "call-status", "sessionId": r.SessionID, "id": r.CallID, "owner": r.Owner,
 		"status": r.Status, "peer": r.Peer, "startedAt": r.StartedAt, "held": false,
-		"extension": r.Extension, "agentEmail": r.AgentEmail,
+		"extension": r.Extension, "agentEmail": r.AgentEmail, "callerId": r.CallerID,
 	})
 	c.s.broker.emit(c.AccountID, c.s.calls.listEvent(c.AccountID))
 	c.wsEvent(map[string]any{"type": "call-status", "id": c.ID, "status": r.Status})
@@ -381,7 +383,7 @@ func (c *Call) end(reason string) {
 	if c.ringTimer != nil {
 		c.ringTimer.Stop()
 	}
-	wr, ws, owner := c.webrtc, c.ws, c.owner
+	wr, ws, owner, callerID := c.webrtc, c.ws, c.owner, c.CallerID
 	c.webrtc, c.ws = nil, nil
 	close(c.stop)
 	c.mu.Unlock()
@@ -398,7 +400,7 @@ func (c *Call) end(reason string) {
 	c.s.calls.remove(c)
 	c.s.broker.emit(c.AccountID, map[string]any{
 		"type": "call-ended", "sessionId": c.LineID, "id": c.ID, "owner": owner,
-		"reason": reason, "endedAt": time.Now().UnixMilli(),
+		"reason": reason, "endedAt": time.Now().UnixMilli(), "callerId": callerID,
 	})
 	c.s.broker.emit(c.AccountID, c.s.calls.listEvent(c.AccountID))
 	c.s.log.Info("chamada encerrada", "call", c.ID, "line", c.LineID, "reason", reason)

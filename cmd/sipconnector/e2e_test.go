@@ -51,6 +51,7 @@ type fakePBX struct {
 
 	upperDigest bool         // desafio "DIGEST ..." como o VoipSwitch da Agil
 	lastInvite  *sip.Request // último INVITE recebido (já autenticado)
+	rejectCode  int          // != 0: recusa a saída com este código (operadora recusando a bina)
 }
 
 // exigeDigest devolve true se o pedido pode seguir; senão já respondeu 401.
@@ -106,6 +107,16 @@ func startFakePBX(t *testing.T, ctx context.Context) *fakePBX {
 	// ligação que o conector faz PARA o PABX: atende na hora
 	srv.OnInvite(func(req *sip.Request, tx sip.ServerTransaction) {
 		if !p.exigeDigest(req, tx, req.From().Address.User) {
+			return
+		}
+		p.mu.Lock()
+		recusa := p.rejectCode
+		p.mu.Unlock()
+		if recusa != 0 {
+			p.mu.Lock()
+			p.lastInvite = req
+			p.mu.Unlock()
+			_ = tx.Respond(sip.NewResponseFromRequest(req, recusa, "Recusada", nil))
 			return
 		}
 		d, err := p.dialog.ReadInvite(req, tx)

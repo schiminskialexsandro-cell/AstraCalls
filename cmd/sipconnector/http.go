@@ -105,11 +105,15 @@ func (s *server) handleLineStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	line, agents := s.sip.lineStatus(l)
-	writeJSON(w, http.StatusOK, map[string]any{
+	out := map[string]any{
 		"line": line, "agents": agents, "activeCalls": s.calls.countForLine(l.ID),
 		"trunkActiveCalls": s.trunkActive(trunkOf(l)),
 		"sip":              map[string]any{"host": s.cfg.PublicIP, "port": s.cfg.SIPAdvertisePort, "realm": digestRealm},
-	})
+	}
+	if len(l.DIDs) > 0 { // tronco com rodízio: uso de cada número
+		out["numbers"] = s.rodizio().status(l.ID, l.DIDs)
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // GET /api/sessions — mesmo formato do wacalls, para o provider_state do AstraChat.
@@ -150,13 +154,17 @@ func (s *server) handleDial(w http.ResponseWriter, r *http.Request, p principal)
 	c, err := s.sip.dial(line, line.agentByEmail(body.AgentEmail), phone, clientID(r))
 	if err != nil {
 		code := http.StatusBadGateway
-		if errors.Is(err, errTrunkBusy) {
+		if errors.Is(err, errTrunkBusy) || errors.Is(err, errLineBusy) {
 			code = http.StatusTooManyRequests // o disparo do AstraChat já trata 429 como "ocupado"
 		}
 		writeJSON(w, code, map[string]string{"error": err.Error()})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"call": map[string]string{"callId": c.ID}})
+	call := map[string]string{"callId": c.ID}
+	if c.CallerID != "" {
+		call["callerId"] = c.CallerID // número que saiu como bina
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"call": call})
 }
 
 // dialable mantém dígitos, * e # (o PABX decide a rota; prefixo de saída é dele).

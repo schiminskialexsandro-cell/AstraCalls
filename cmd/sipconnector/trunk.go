@@ -7,7 +7,8 @@ import (
 
 // Tronco compartilhado: uma linha-tronco registra na operadora (uma conta só) e as
 // linhas de cliente (`trunk` = id do tronco) andam nela sem registrar. Cada cliente
-// sai com o próprio número (`did`) como bina e recebe as ligações discadas para ele.
+// sai com o próprio número (`did`) como bina e recebe as ligações discadas para ele;
+// sem `did`, sai por um número do conjunto do tronco (`dids`, rodizio.go) e não recebe.
 // Caso de uso: Agil Telecom, uma conta SIP da Gaussgate com um pool de números.
 
 const (
@@ -15,7 +16,10 @@ const (
 	dialBrNacional = "br_nacional" // 55AA9NNNNNNNN -> 0AA9NNNNNNNN; bina sem o 55
 )
 
-var errTrunkBusy = errors.New("trunk_busy: todas as linhas do tronco estão ocupadas")
+var (
+	errTrunkBusy = errors.New("trunk_busy: todas as linhas do tronco estão ocupadas")
+	errLineBusy  = errors.New("line_busy: a empresa chegou ao limite de ligações ao mesmo tempo")
+)
 
 func digitsOnly(v string) string {
 	var b strings.Builder
@@ -91,6 +95,9 @@ func (s *server) effective(l Line) Line {
 	if l.DialFormat == "" {
 		l.DialFormat = t.DialFormat
 	}
+	if l.DID == "" {
+		l.DIDs = t.DIDs // sem número fixo: rodízio entre os números do tronco
+	}
 	return l
 }
 
@@ -109,6 +116,12 @@ func (s *server) trunkBusy(l Line) bool {
 		return false
 	}
 	return s.trunkActive(t.ID) >= t.MaxCalls
+}
+
+// lineBusy: a linha de cliente chegou ao próprio maxCalls (teto da empresa). Vale
+// para toda ligação de saída dela, inclusive a discagem manual do navegador.
+func (s *server) lineBusy(l Line) bool {
+	return l.Trunk != "" && l.MaxCalls > 0 && s.calls.countForLine(l.ID) >= l.MaxCalls
 }
 
 func (s *server) trunkActive(trunkID string) int {

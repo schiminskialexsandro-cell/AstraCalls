@@ -519,8 +519,16 @@ func (u *sipUA) dial(line Line, agent *Agent, phone, owner string) (*Call, error
 	if u.s.trunkBusy(line) {
 		return nil, errTrunkBusy
 	}
-	cliente, did := line.Trunk != "", line.DID
+	if u.s.lineBusy(line) {
+		return nil, errLineBusy
+	}
+	cliente, did, trunkID := line.Trunk != "", line.DID, line.Trunk
 	line = u.s.effective(line)
+	// o número de saída é escolhido antes do destino: número local ganha o DDD dele
+	rodizio := cliente && did == "" && agent == nil && len(line.DIDs) > 0
+	if rodizio {
+		did = u.s.rodizio().pickCallerID(trunkID, line.DIDs, phone)
+	}
 	destino := formatDial(phone, line.DialFormat, did) // Peer segue o número como veio
 	host, port, user, password, transport := line.Host, line.Port, line.User, line.Password, line.Transport
 	authUser := line.AuthUser
@@ -555,6 +563,9 @@ func (u *sipUA) dial(line Line, agent *Agent, phone, owner string) (*Call, error
 	}
 	c.mu.Lock()
 	c.owner = &owner
+	if cliente && did != "" && agent == nil {
+		c.CallerID = digitsOnly(did)
+	}
 	c.mu.Unlock()
 
 	req := sip.NewRequest(sip.INVITE, sip.Uri{Scheme: "sip", User: destino, Host: host, Port: port})
@@ -612,6 +623,13 @@ func (u *sipUA) dial(line Line, agent *Agent, phone, owner string) (*Call, error
 				return nil
 			},
 		})
+		if rodizio {
+			code := 200 // atendida
+			if err != nil {
+				code = dialResponseCode(err)
+			}
+			u.s.rodizio().result(trunkID, did, code)
+		}
 		if err != nil {
 			u.s.log.Warn("saída não completou", "call", c.ID, "line", line.ID, "err", err)
 			c.end(dialFailureReason(err))
@@ -641,10 +659,18 @@ func headerValue(res *sip.Response, nome string) string {
 	return ""
 }
 
-func dialFailureReason(err error) string {
+// dialResponseCode: a resposta final SIP que encerrou a tentativa (0 = sem resposta).
+func dialResponseCode(err error) int {
 	var resErr *sipgo.ErrDialogResponse
 	if errors.As(err, &resErr) && resErr.Res != nil {
-		switch code := resErr.Res.StatusCode; {
+		return int(resErr.Res.StatusCode)
+	}
+	return 0
+}
+
+func dialFailureReason(err error) string {
+	if code := dialResponseCode(err); code != 0 {
+		switch {
 		case code == 486 || code == 600:
 			return "busy"
 		case code == 487:
