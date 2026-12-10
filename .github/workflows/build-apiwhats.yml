@@ -10,6 +10,10 @@ on:
       tag:
         description: "Tag da imagem (ex.: 1.1.8-gg.1)"
         required: true
+      push_latest:
+        description: "Também mover a tag latest (a stack astracalls usa a latest)"
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -43,7 +47,9 @@ jobs:
           context: .
           platforms: linux/amd64
           push: true
-          tags: ${{ env.IMAGE }}:${{ inputs.tag }}
+          tags: |
+            ${{ env.IMAGE }}:${{ inputs.tag }}
+            ${{ inputs.push_latest && format('{0}:latest', env.IMAGE) || '' }}
           build-args: |
             BUILD_REV=${{ github.sha }}
             BUILD_VERSION=${{ inputs.tag }}
